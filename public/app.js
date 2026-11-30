@@ -64,8 +64,8 @@ function resizeImage(file, max = 1200) {
 // ---------- القائمة العلوية ----------
 function renderNav() {
   const route = location.hash || '#/';
-  const link = (href, text) => `<a href="${href}" class="${route === href ? 'active' : ''}">${text}</a>`;
-  let html = link('#/', 'دوّر على صنايعي');
+  const link = (href, text, cls = '') => `<a href="${href}" class="${cls} ${route === href ? 'active' : ''}">${text}</a>`;
+  let html = link('#/', 'دوّر على صنايعي', 'nav-search') + link('#/help', '❓ الشرح');
   if (me) {
     if (me.role === 'craftsman') html += link('#/profile', 'ملفي');
     html += `<button id="logout">خروج</button>`;
@@ -135,6 +135,9 @@ function viewRegister() {
 async function viewSearch() {
   [crafts, meta] = await Promise.all([api('/api/crafts'), api('/api/meta')]);
   $app.innerHTML = `
+    ${tipDismissed() ? '' : `<div class="tip" id="tip">
+      <span>👋 أول مرة تستخدم البرنامج؟ <a href="#/help">شوف الشرح في دقيقة</a></span>
+      <button id="tipClose" aria-label="إخفاء">✕</button></div>`}
     <div class="hero">
       <h1>عاوز صنايعي إيه النهارده؟</h1>
       <p class="muted">اسحب واختار الصنعة اللي محتاجها، وهيظهرلك كل الصنايعية المشتركين</p>
@@ -169,6 +172,10 @@ async function viewSearch() {
     </div>
     <div id="results"></div>`;
 
+  document.getElementById('tipClose')?.addEventListener('click', () => {
+    try { localStorage.setItem('tipDismissed', '1'); } catch {}
+    document.getElementById('tip').remove();
+  });
   const fillAreas = () => {
     const areas = filters.gov ? meta.areas[filters.gov] || [] : [];
     if (!areas.includes(filters.area)) filters.area = '';
@@ -411,6 +418,74 @@ async function viewProfile() {
   };
 }
 
+// ---------- صفحة الشرح ----------
+function tipDismissed() { try { return localStorage.getItem('tipDismissed') === '1'; } catch { return false; } }
+
+function viewHelp() {
+  const steps = (items) => `<ol class="steps">${items.map(([t, d]) => `<li><b>${t}</b><div class="muted">${d}</div></li>`).join('')}</ol>`;
+  $app.innerHTML = `
+    <div class="hero">
+      <h1>❓ إزاي تستخدم "عاوز صنايعي"</h1>
+      <p class="muted">البرنامج بيوصّلك بصنايعية شاطرين في منطقتك، وبيدّي للصنايعي مكان يعرض فيه شغله.</p>
+      <div class="help-tabs" role="tablist">
+        <button class="craft active" data-tab="customer" role="tab"><span class="ico">🏠</span>بدوّر على صنايعي</button>
+        <button class="craft" data-tab="craftsman" role="tab"><span class="ico">🛠️</span>أنا صنايعي</button>
+        <button class="craft" data-tab="faq" role="tab"><span class="ico">💬</span>أسئلة شائعة</button>
+      </div>
+    </div>
+
+    <section class="card help-panel" data-panel="customer">
+      <h2>🏠 لو بتدوّر على صنايعي</h2>
+      ${steps([
+        ['افتح صفحة البحث', 'مش محتاج حساب عشان تدوّر وتشوف بيانات الصنايعية.'],
+        ['اختار الصنعة', 'اسحب شريط المهن بالعرض ودوس على اللي محتاجها، أو "الكل" عشان تشوف الكل.'],
+        ['صفّي النتايج', 'اختار المحافظة والمنطقة، وأقل تقييم، وعدد الاتصالات، ورتّب حسب الأعلى تقييمًا أو الأكثر اتصالات. وتقدر تكتب اسم أو منطقة في خانة البحث.'],
+        ['افتح صفحة الصنايعي', 'هتلاقي نبذة عنه، وخبرته، وتقييمه، وصور أعماله السابقة.'],
+        ['دوس "📞 اعرض بيانات التواصل"', 'هيظهرلك رقمه وزرار اتصال وزرار واتساب ولينكات صفحاته على السوشيال.'],
+        ['قيّمه بعد الشغل', 'اعمل حساب "بدوّر على صنايعي"، وارجع لصفحته، واختار من 1 لـ 5 نجوم واكتب رأيك في الخدمة. لو قيّمته تاني هيتعدّل تقييمك القديم.'],
+      ])}
+      <a class="btn" href="#/">🔎 ابدأ دوّر دلوقتي</a>
+    </section>
+
+    <section class="card help-panel" data-panel="craftsman" hidden>
+      <h2>🛠️ لو إنت صنايعي</h2>
+      ${steps([
+        ['اعمل حساب', 'دوس "حساب جديد" واختار "أنا صنايعي"، واكتب اسمك ورقم موبايلك وكلمة سر 6 حروف على الأقل.'],
+        ['كمّل بياناتك في "ملفي"', 'اختار <b>المهنة</b> و<b>المحافظة</b> (من غيرهم مش هتظهر في البحث)، واكتب منطقتك وسنين خبرتك ورقم الواتساب ونبذة عن شغلك.'],
+        ['حط لينكات السوشيال', 'فيسبوك وإنستجرام وتيك توك ويوتيوب، عشان الناس تشوف شغلك السابق.'],
+        ['ضيف أعمالك السابقة', 'لكل شغلانة: عنوان، وصورة، ولينك، ووصف. كل ما تضيف شغل أكتر، الناس هتثق فيك أكتر.'],
+        ['احفظ واتفرج على صفحتك', 'دوس "حفظ البيانات"، وبعدها افتح لينك صفحتك عشان تشوفها زي ما الناس بتشوفها، وتعرف عدد اللي طلبوا بياناتك.'],
+      ])}
+      ${me ? (me.role === 'craftsman' ? '<a class="btn" href="#/profile">🛠️ روح لملفي</a>' : '') : '<a class="btn" href="#/register">✍️ سجّل كصنايعي</a>'}
+    </section>
+
+    <section class="card help-panel" data-panel="faq" hidden>
+      <h2>💬 أسئلة شائعة</h2>
+      <details><summary>هل البرنامج بفلوس؟</summary><p>لا، البرنامج مجاني للصنايعية وللناس اللي بتدوّر. ولو عجبك تقدر تدعمه للتطوير.</p></details>
+      <details><summary>"عدد الاتصالات" معناه إيه؟</summary><p>عدد الناس اللي فتحت بيانات تواصل الصنايعي. بيتحسب مرة واحدة لكل زائر في اليوم، والصنايعي مش بيتحسب لنفسه.</p></details>
+      <details><summary>التقييم بيتحسب إزاي؟</summary><p>متوسط النجوم اللي الناس إدتها للصنايعي. كل مستخدم له تقييم واحد بس لكل صنايعي ويقدر يعدّله.</p></details>
+      <details><summary>أنا صنايعي ومش لاقي نفسي في البحث؟</summary><p>اتأكد إنك اخترت المهنة والمحافظة في "ملفي" ودوست "حفظ البيانات".</p></details>
+      <details><summary>ينفع أقيّم من غير حساب؟</summary><p>لا، لازم حساب عشان التقييمات تبقى حقيقية. البحث وبيانات التواصل متاحين من غير حساب.</p></details>
+      <details><summary>البرنامج مسؤول عن الشغل أو الأسعار؟</summary><p>البرنامج بيوصّلك بالصنايعي بس. الاتفاق على الشغل والسعر بيكون بينك وبينه مباشرة، فاتفق كويس قبل ما تبدأ، واقرا التقييمات.</p></details>
+    </section>
+
+    <div class="support">
+      <div>❤️ <b>لو عجبك البرنامج ادعمه للتطوير</b></div>
+      <div class="muted">للتحويل إنستاباي</div>
+      <div class="num">${SUPPORT_NUMBER}</div>
+      <div><button class="btn ghost small" id="copy">انسخ الرقم</button></div>
+    </div>`;
+
+  const tabs = $app.querySelectorAll('.help-tabs .craft');
+  tabs.forEach((b) => b.addEventListener('click', () => {
+    tabs.forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', x === b); });
+    $app.querySelectorAll('.help-panel').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+  }));
+  if (me?.role === 'craftsman') tabs[1].click();
+  document.getElementById('copy').onclick = () =>
+    navigator.clipboard.writeText(SUPPORT_NUMBER).then(() => toast('تم نسخ الرقم، شكرًا لدعمك ❤️'));
+}
+
 // ---------- الموجّه ----------
 async function router() {
   const h = location.hash || '#/';
@@ -421,6 +496,7 @@ async function router() {
     let m;
     if (h === '#/login') return viewLogin();
     if (h === '#/register') return viewRegister();
+    if (h === '#/help') return viewHelp();
     if (h === '#/profile') return await viewProfile();
     if ((m = h.match(/^#\/c\/([a-f0-9]+)$/))) return await viewCraftsman(m[1]);
     return await viewSearch();
