@@ -1,0 +1,380 @@
+// عاوز صنايعي — الواجهة
+const SUPPORT_NUMBER = '01555052461';
+const ICONS = {
+  'سباك': '🚰', 'كهربائي': '💡', 'نجار': '🪚', 'نقاش': '🖌️', 'محارة': '🧱', 'سيراميك وبلاط': '🔲',
+  'حداد': '⚒️', 'ألوميتال': '🪟', 'تكييف وتبريد': '❄️', 'فني غسالات وثلاجات': '🧺', 'فني ستالايت': '📡',
+  'جبس بورد': '🏗️', 'رخام': '🪨', 'زجاج ومرايات': '🪞', 'عزل أسطح': '🏠', 'تنجيد': '🛋️', 'نقل عفش': '🚚',
+  'تنظيف': '🧽', 'فني كاميرات مراقبة': '📹', 'فني سخانات': '🔥', 'مبيدات ومكافحة حشرات': '🪳',
+};
+const SOCIALS = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب' };
+
+const $app = document.getElementById('app');
+let me = null;
+let crafts = [];
+let selectedCraft = '';
+
+// ---------- أدوات ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? esc(u) : '');
+const stars = (n) => {
+  const full = Math.round(n);
+  return `<span class="stars" aria-label="${n} من 5">${'★'.repeat(full)}<span class="off">${'★'.repeat(5 - full)}</span></span>`;
+};
+const initial = (name) => esc((name || '؟').trim().charAt(0));
+const waLink = (num) => `https://wa.me/${num.replace(/^0/, '20').replace(/^\+/, '')}`;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || 'حصل خطأ');
+  return data;
+}
+function toast(msg, isErr = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast' + (isErr ? ' err' : ''); t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2800);
+}
+function formData(form) { return Object.fromEntries(new FormData(form).entries()); }
+
+// تصغير الصورة قبل الرفع
+function resizeImage(file, max = 1200) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => reject(new Error('الصورة مش مقروءة'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ---------- القائمة العلوية ----------
+function renderNav() {
+  const route = location.hash || '#/';
+  const link = (href, text) => `<a href="${href}" class="${route === href ? 'active' : ''}">${text}</a>`;
+  let html = link('#/', 'دوّر على صنايعي');
+  if (me) {
+    if (me.role === 'craftsman') html += link('#/profile', 'ملفي');
+    html += `<button id="logout">خروج</button>`;
+  } else {
+    html += link('#/login', 'دخول') + link('#/register', 'حساب جديد');
+  }
+  const nav = document.getElementById('nav');
+  nav.innerHTML = html;
+  nav.querySelector('#logout')?.addEventListener('click', async () => {
+    await api('/api/logout', { method: 'POST' }); me = null; location.hash = '#/login';
+  });
+}
+
+// ---------- تسجيل الدخول ----------
+function viewLogin() {
+  $app.innerHTML = `
+    <div class="card auth">
+      <h1 class="center">أهلًا بيك 👋</h1>
+      <p class="muted center">سجّل دخولك عشان تقدر تقيّم الصنايعية أو تعدّل ملفك</p>
+      <form id="f">
+        <label>رقم الموبايل</label><input name="phone" inputmode="tel" required>
+        <label>كلمة السر</label><input name="password" type="password" required>
+        <button class="btn block">دخول</button>
+        <div class="error" id="err"></div>
+      </form>
+      <p class="center">معندكش حساب؟ <a href="#/register">اعمل حساب جديد</a></p>
+    </div>`;
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      me = await api('/api/login', { method: 'POST', body: formData(e.target) });
+      location.hash = me.role === 'craftsman' ? '#/profile' : '#/';
+    } catch (err) { document.getElementById('err').textContent = err.message; }
+  };
+}
+
+function viewRegister() {
+  $app.innerHTML = `
+    <div class="card auth">
+      <h1 class="center">حساب جديد</h1>
+      <form id="f">
+        <div class="role-toggle">
+          <input type="radio" name="role" id="r1" value="customer" checked>
+          <label for="r1"><span>🏠</span>بدوّر على صنايعي</label>
+          <input type="radio" name="role" id="r2" value="craftsman">
+          <label for="r2"><span>🛠️</span>أنا صنايعي</label>
+        </div>
+        <label>الاسم</label><input name="name" required>
+        <label>رقم الموبايل</label><input name="phone" inputmode="tel" required>
+        <label>كلمة السر</label><input name="password" type="password" minlength="6" required>
+        <button class="btn block">تسجيل</button>
+        <div class="error" id="err"></div>
+      </form>
+      <p class="center">عندك حساب؟ <a href="#/login">سجّل دخول</a></p>
+    </div>`;
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      me = await api('/api/register', { method: 'POST', body: formData(e.target) });
+      toast('تم التسجيل بنجاح 🎉');
+      location.hash = me.role === 'craftsman' ? '#/profile' : '#/';
+    } catch (err) { document.getElementById('err').textContent = err.message; }
+  };
+}
+
+// ---------- البحث عن صنايعي ----------
+async function viewSearch() {
+  crafts = await api('/api/crafts');
+  $app.innerHTML = `
+    <div class="hero">
+      <h1>عاوز صنايعي إيه النهارده؟</h1>
+      <p class="muted">اسحب واختار الصنعة اللي محتاجها، وهيظهرلك كل الصنايعية المشتركين</p>
+      <div class="search-box"><input id="q" placeholder="🔎 دوّر بالاسم أو المنطقة..."></div>
+    </div>
+    <div class="crafts" id="crafts">
+      <button class="craft ${selectedCraft ? '' : 'active'}" data-craft=""><span class="ico">🧰</span>الكل</button>
+      ${crafts.map((c) => `
+        <button class="craft ${selectedCraft === c.name ? 'active' : ''}" data-craft="${esc(c.name)}">
+          <span class="ico">${ICONS[c.name] || '🔧'}</span>${esc(c.name)}<span class="cnt">${c.count} صنايعي</span>
+        </button>`).join('')}
+    </div>
+    <div id="results"></div>`;
+
+  const load = async () => {
+    const q = document.getElementById('q').value;
+    const list = await api(`/api/craftsmen?craft=${encodeURIComponent(selectedCraft)}&q=${encodeURIComponent(q)}`);
+    document.getElementById('results').innerHTML = list.length ? `
+      <p class="muted">${list.length} صنايعي ${selectedCraft ? '— ' + esc(selectedCraft) : ''}</p>
+      <div class="list">${list.map((c) => `
+        <a class="person" href="#/c/${c.id}">
+          <div class="avatar" ${c.photo ? `style="background-image:url('${esc(c.photo)}')"` : ''}>${c.photo ? '' : initial(c.name)}</div>
+          <div>
+            <h3>${esc(c.name)}</h3>
+            <span class="tag">${esc(c.craft)}</span> ${c.city ? `<span class="muted">📍 ${esc(c.city)}</span>` : ''}
+            <div>${stars(c.avg)} <span class="muted">(${c.count} تقييم)</span></div>
+          </div>
+        </a>`).join('')}</div>`
+      : `<div class="empty card">لسه مفيش صنايعية مشتركين في الصنعة دي 🙁<br>لو إنت صنايعي <a href="#/register">سجّل دلوقتي</a></div>`;
+  };
+
+  document.getElementById('crafts').onclick = (e) => {
+    const b = e.target.closest('.craft'); if (!b) return;
+    selectedCraft = b.dataset.craft;
+    document.querySelectorAll('.craft').forEach((x) => x.classList.toggle('active', x === b));
+    load();
+  };
+  let t; document.getElementById('q').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
+  document.querySelector('.craft.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  load();
+}
+
+// ---------- صفحة الصنايعي ----------
+async function viewCraftsman(id) {
+  const c = await api('/api/craftsmen/' + id);
+  const socials = Object.entries(c.socials || {}).filter(([, v]) => safeUrl(v));
+  const myReview = me && c.reviews.find((r) => r.authorId === me.id);
+  $app.innerHTML = `
+    <p><a href="#/">→ رجوع للقايمة</a></p>
+    <div class="card">
+      <div class="profile-head">
+        <div class="avatar big">${initial(c.name)}</div>
+        <div>
+          <h1>${esc(c.name)}</h1>
+          <span class="tag">${ICONS[c.craft] || '🔧'} ${esc(c.craft)}</span>
+          ${c.city ? `<span class="muted"> 📍 ${esc(c.city)}</span>` : ''}
+          ${c.experience ? `<span class="muted"> • خبرة ${esc(c.experience)} سنة</span>` : ''}
+          <div>${stars(c.avg)} <b>${c.avg || '-'}</b> <span class="muted">(${c.count} تقييم)</span></div>
+        </div>
+      </div>
+      ${c.bio ? `<p class="section">${esc(c.bio)}</p>` : ''}
+
+      <div class="section" id="contactArea">
+        <button class="btn block" id="showContact">📞 اعرض بيانات التواصل</button>
+      </div>
+    </div>
+
+    ${c.works.length ? `
+    <div class="card section">
+      <h2>🧱 أعمال سابقة</h2>
+      <div class="works">${c.works.map((w) => `
+        <div class="work">
+          ${w.image ? `<img src="${esc(w.image)}" alt="${esc(w.title)}" loading="lazy">` : ''}
+          <div class="body"><h4>${esc(w.title)}</h4>
+            ${w.description ? `<div class="muted">${esc(w.description)}</div>` : ''}
+            ${safeUrl(w.link) ? `<a href="${safeUrl(w.link)}" target="_blank" rel="noopener">شوف الشغل على السوشيال ↗</a>` : ''}
+          </div>
+        </div>`).join('')}</div>
+    </div>` : ''}
+
+    <div class="card section">
+      <h2>⭐ التقييمات والتعليقات</h2>
+      ${me ? (me.id === c.id ? '<p class="muted">مينفعش تقيّم نفسك 🙂</p>' : `
+        <form id="rf">
+          <label>${myReview ? 'عدّل تقييمك' : 'قيّم الصنايعي'}</label>
+          <div class="star-input">
+            ${[5, 4, 3, 2, 1].map((n) => `<input type="radio" name="stars" id="s${n}" value="${n}" ${myReview?.stars === n ? 'checked' : ''}><label for="s${n}" title="${n}">★</label>`).join('')}
+          </div>
+          <label>تعليقك على الخدمة (كانت كويسة ولا وحشة؟)</label>
+          <textarea name="comment" placeholder="احكي تجربتك مع الصنايعي...">${esc(myReview?.comment || '')}</textarea>
+          <button class="btn">نشر التقييم</button>
+          <div class="error" id="rerr"></div>
+        </form>`) : `<p><a href="#/login">سجّل دخول</a> عشان تقدر تقيّم وتعلّق</p>`}
+      <div class="section">
+        ${c.reviews.length ? c.reviews.map((r) => `
+          <div class="review">
+            <b>${esc(r.authorName)}</b> ${stars(r.stars)}
+            <span class="muted"> • ${new Date(r.createdAt).toLocaleDateString('ar-EG')}</span>
+            ${r.comment ? `<div>${esc(r.comment)}</div>` : ''}
+          </div>`).join('') : '<p class="muted">لسه مفيش تقييمات، كن أول واحد يقيّم</p>'}
+      </div>
+    </div>`;
+
+  document.getElementById('showContact').onclick = () => {
+    const wa = c.whatsapp || c.phone;
+    document.getElementById('contactArea').innerHTML = `
+      <h2>📞 بيانات التواصل</h2>
+      <div><b>الموبايل:</b> <span dir="ltr">${esc(c.phone)}</span></div>
+      <div class="contacts">
+        <a class="btn" href="tel:${esc(c.phone)}">📞 اتصل</a>
+        <a class="btn wa" href="${waLink(wa)}" target="_blank" rel="noopener">💬 واتساب</a>
+      </div>
+      ${socials.length ? `<div class="socials">${socials.map(([k, v]) => `<a href="${safeUrl(v)}" target="_blank" rel="noopener">${SOCIALS[k] || k} ↗</a>`).join('')}</div>` : ''}
+      <div class="support">
+        <div>❤️ <b>لو عجبك البرنامج ادعمه للتطوير</b></div>
+        <div class="muted">للتحويل إنستاباي</div>
+        <div class="num">${SUPPORT_NUMBER}</div>
+        <div><button class="btn ghost small" id="copy">انسخ الرقم</button></div>
+      </div>`;
+    document.getElementById('copy').onclick = () =>
+      navigator.clipboard.writeText(SUPPORT_NUMBER).then(() => toast('تم نسخ الرقم، شكرًا لدعمك ❤️'));
+  };
+
+  const rf = document.getElementById('rf');
+  if (rf) rf.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(rf);
+    if (!d.stars) { document.getElementById('rerr').textContent = 'اختار عدد النجوم'; return; }
+    try {
+      await api(`/api/craftsmen/${c.id}/reviews`, { method: 'POST', body: d });
+      toast('شكرًا على تقييمك ⭐');
+      viewCraftsman(c.id);
+    } catch (err) { document.getElementById('rerr').textContent = err.message; }
+  };
+}
+
+// ---------- ملف الصنايعي (تسجيل بياناته) ----------
+async function viewProfile() {
+  if (!me) { location.hash = '#/login'; return; }
+  if (me.role !== 'craftsman') { location.hash = '#/'; return; }
+  const p = (await api('/api/me')).profile;
+  const s = p.socials || {};
+  $app.innerHTML = `
+    <div class="card">
+      <h1>🛠️ بياناتي كصنايعي</h1>
+      <p class="muted">كمّل بياناتك عشان تظهر للناس اللي بتدوّر على صنعتك ${p.craft ? `— <a href="#/c/${p.id}">شوف صفحتك زي ما الناس بتشوفها</a>` : ''}</p>
+      <form id="pf">
+        <div class="row">
+          <div><label>الاسم</label><input name="name" value="${esc(p.name)}" required></div>
+          <div><label>المهنة</label>
+            <select name="craft" required>
+              <option value="">— اختار مهنتك —</option>
+              ${crafts.map((c) => `<option ${p.craft === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select></div>
+        </div>
+        <div class="row">
+          <div><label>المنطقة / المدينة</label><input name="city" value="${esc(p.city)}" placeholder="مثلًا: مدينة نصر - القاهرة"></div>
+          <div><label>سنين الخبرة</label><input name="experience" inputmode="numeric" value="${esc(p.experience)}"></div>
+        </div>
+        <label>رقم الواتساب</label><input name="whatsapp" inputmode="tel" value="${esc(p.whatsapp)}">
+        <label>نبذة عنك وعن شغلك</label><textarea name="bio">${esc(p.bio)}</textarea>
+
+        <h3 class="section">🔗 لينكات السوشيال ميديا (لأعمالك السابقة)</h3>
+        <div class="row">
+          ${Object.entries(SOCIALS).map(([k, label]) => `<div><label>${label}</label><input name="s_${k}" dir="ltr" value="${esc(s[k])}" placeholder="https://..."></div>`).join('')}
+        </div>
+        <button class="btn block">حفظ البيانات</button>
+        <div class="error" id="perr"></div>
+      </form>
+    </div>
+
+    <div class="card section">
+      <h2>🧱 أعمالي السابقة</h2>
+      <form id="wf">
+        <div class="row">
+          <div><label>عنوان الشغلانة</label><input name="title" placeholder="مثلًا: تشطيب حمام كامل" required></div>
+          <div><label>صورة (اختياري)</label><input name="image" type="file" accept="image/*"></div>
+        </div>
+        <label>لينك الشغلانة على السوشيال (اختياري)</label><input name="link" dir="ltr" placeholder="https://...">
+        <label>وصف (اختياري)</label><textarea name="description"></textarea>
+        <button class="btn">➕ أضف الشغلانة</button>
+        <div class="error" id="werr"></div>
+      </form>
+      <div class="works section" id="works"></div>
+    </div>`;
+
+  const renderWorks = (works) => {
+    document.getElementById('works').innerHTML = works.length ? works.map((w) => `
+      <div class="work">
+        ${w.image ? `<img src="${esc(w.image)}" alt="">` : ''}
+        <div class="body"><h4>${esc(w.title)}</h4>
+          ${w.description ? `<div class="muted">${esc(w.description)}</div>` : ''}
+          <button class="btn danger small" data-del="${w.id}">حذف</button>
+        </div>
+      </div>`).join('') : '<p class="muted">لسه مضفتش أعمال سابقة</p>';
+  };
+  renderWorks(p.works);
+
+  document.getElementById('pf').onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const socials = {}; Object.keys(SOCIALS).forEach((k) => { socials[k] = d['s_' + k]; });
+    try {
+      const res = await api('/api/profile', { method: 'PUT', body: { ...d, socials } });
+      me.name = res.name; renderNav();
+      toast('تم حفظ بياناتك ✅');
+    } catch (err) { document.getElementById('perr').textContent = err.message; }
+  };
+  document.getElementById('wf').onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target; const d = formData(form);
+    const btn = form.querySelector('button'); btn.disabled = true;
+    try {
+      const file = form.image.files[0];
+      const image = file ? await resizeImage(file) : null;
+      const res = await api('/api/works', { method: 'POST', body: { title: d.title, description: d.description, link: d.link, image } });
+      form.reset(); renderWorks(res.works); toast('تمت إضافة الشغلانة ✅');
+      document.getElementById('werr').textContent = '';
+    } catch (err) { document.getElementById('werr').textContent = err.message; }
+    btn.disabled = false;
+  };
+  document.getElementById('works').onclick = async (e) => {
+    const id = e.target.dataset.del; if (!id || !confirm('متأكد إنك عاوز تحذف الشغلانة دي؟')) return;
+    const res = await api('/api/works/' + id, { method: 'DELETE' }); renderWorks(res.works);
+  };
+}
+
+// ---------- الموجّه ----------
+async function router() {
+  const h = location.hash || '#/';
+  renderNav();
+  window.scrollTo(0, 0);
+  try {
+    if (!crafts.length) crafts = await api('/api/crafts');
+    let m;
+    if (h === '#/login') return viewLogin();
+    if (h === '#/register') return viewRegister();
+    if (h === '#/profile') return await viewProfile();
+    if ((m = h.match(/^#\/c\/([a-f0-9]+)$/))) return await viewCraftsman(m[1]);
+    return await viewSearch();
+  } catch (err) {
+    $app.innerHTML = `<div class="card empty">${esc(err.message)}</div>`;
+  }
+}
+
+window.addEventListener('hashchange', router);
+api('/api/me').then((u) => { me = u; router(); });
