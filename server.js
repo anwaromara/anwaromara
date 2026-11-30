@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
@@ -98,10 +98,12 @@ function currentUser(req) {
   const uid = token && db.sessions[token];
   return uid ? db.users.find((u) => u.id === uid) : null;
 }
-function startSession(res, user) {
+const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https';
+function startSession(req, user) {
   const token = crypto.randomBytes(24).toString('hex');
   db.sessions[token] = user.id; save();
-  return { 'Set-Cookie': `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}` };
+  const secure = isHttps(req) ? '; Secure' : '';
+  return { 'Set-Cookie': `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${secure}` };
 }
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -130,13 +132,13 @@ async function api(req, res, url) {
     const user = { id: id(), name, phone, role, ...hashPassword(password), createdAt: Date.now() };
     if (role === 'craftsman') user.profile = { craft: '', city: '', bio: '', experience: '', whatsapp: phone, socials: {}, works: [] };
     db.users.push(user); save();
-    return send(res, 201, publicUser(user), startSession(res, user));
+    return send(res, 201, publicUser(user), startSession(req, user));
   }
   if (p === '/api/login' && M === 'POST') {
     const b = await readBody(req);
     const user = db.users.find((u) => u.phone === normPhone(b.phone));
     if (!user || !checkPassword(String(b.password || ''), user)) throw fail(401, 'رقم الموبايل أو كلمة السر غلط');
-    return send(res, 200, publicUser(user), startSession(res, user));
+    return send(res, 200, publicUser(user), startSession(req, user));
   }
   if (p === '/api/logout' && M === 'POST') {
     const t = getCookie(req, 'sid'); if (t) { delete db.sessions[t]; save(); }
@@ -241,6 +243,7 @@ function serveStatic(res, baseDir, rel) {
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (url.pathname === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (url.pathname.startsWith('/uploads/')) return serveStatic(res, UPLOAD_DIR, url.pathname.slice('/uploads/'.length));
     return serveStatic(res, PUBLIC_DIR, url.pathname === '/' ? 'index.html' : url.pathname);

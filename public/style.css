@@ -138,3 +138,7 @@ textarea { min-height: 90px; resize: vertical; }
 }
 .toast.err { background: #b42318; }
 .error { color: #b42318; font-weight: 600; margin-top: 10px; }
+@media (max-width: 420px) {
+  .logo { font-size: 1.05rem; }
+  #nav a, #nav button { padding: 5px 8px; font-size: .85rem; }
+}

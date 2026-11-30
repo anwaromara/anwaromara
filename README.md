@@ -19,3 +19,7 @@ npm start
 
 البيانات بتتحفظ في `data/db.json` والصور في `data/uploads/`.
 لتغيير البورت: `PORT=8080 npm start`.
+
+## الرفع على الإنترنت
+شوف [DEPLOY.md](DEPLOY.md) — فيه الخطوات لـ Railway و Render وسيرفر VPS.
+الملفات الجاهزة للرفع: `Dockerfile` و `render.yaml`.
