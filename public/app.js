@@ -12,6 +12,10 @@ const $app = document.getElementById('app');
 let me = null;
 let crafts = [];
 let selectedCraft = '';
+let meta = { governorates: [], activeGovernorates: [], areas: {} };
+const filters = { gov: '', area: '', minRating: '', minContacts: '', sort: 'rating' };
+const SORTS = { rating: 'الأعلى تقييمًا', contacts: 'الأكثر اتصالات', reviews: 'الأكثر تقييمات', newest: 'الأحدث اشتراكًا' };
+const place = (c) => [c.city, c.governorate].filter(Boolean).join(' - ');
 
 // ---------- أدوات ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -129,7 +133,7 @@ function viewRegister() {
 
 // ---------- البحث عن صنايعي ----------
 async function viewSearch() {
-  crafts = await api('/api/crafts');
+  [crafts, meta] = await Promise.all([api('/api/crafts'), api('/api/meta')]);
   $app.innerHTML = `
     <div class="hero">
       <h1>عاوز صنايعي إيه النهارده؟</h1>
@@ -143,11 +147,49 @@ async function viewSearch() {
           <span class="ico">${ICONS[c.name] || '🔧'}</span>${esc(c.name)}<span class="cnt">${c.count} صنايعي</span>
         </button>`).join('')}
     </div>
+    <div class="filters card">
+      <div class="filters-grid">
+        <div><label for="fGov">المحافظة</label>
+          <select id="fGov"><option value="">كل المحافظات</option>
+            ${meta.activeGovernorates.map((g) => `<option value="${esc(g.name)}" ${filters.gov === g.name ? 'selected' : ''}>${esc(g.name)} (${g.count})</option>`).join('')}
+          </select></div>
+        <div><label for="fArea">المنطقة</label><select id="fArea"></select></div>
+        <div><label for="fRating">التقييم</label>
+          <select id="fRating">
+            ${[['', 'أي تقييم'], ['3', '★ 3 فأكثر'], ['4', '★ 4 فأكثر'], ['4.5', '★ 4.5 فأكثر']].map(([v, t]) => `<option value="${v}" ${filters.minRating === v ? 'selected' : ''}>${t}</option>`).join('')}
+          </select></div>
+        <div><label for="fContacts">عدد الاتصالات</label>
+          <select id="fContacts">
+            ${[['', 'أي عدد'], ['5', '5 اتصالات فأكثر'], ['20', '20 اتصال فأكثر'], ['50', '50 اتصال فأكثر'], ['100', '100 اتصال فأكثر']].map(([v, t]) => `<option value="${v}" ${filters.minContacts === v ? 'selected' : ''}>${t}</option>`).join('')}
+          </select></div>
+        <div><label for="fSort">ترتيب حسب</label>
+          <select id="fSort">${Object.entries(SORTS).map(([v, t]) => `<option value="${v}" ${filters.sort === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      </div>
+      <button class="btn ghost small" id="fReset" hidden>✖ مسح الفلاتر</button>
+    </div>
     <div id="results"></div>`;
+
+  const fillAreas = () => {
+    const areas = filters.gov ? meta.areas[filters.gov] || [] : [];
+    if (!areas.includes(filters.area)) filters.area = '';
+    const sel = document.getElementById('fArea');
+    sel.disabled = !filters.gov;
+    sel.innerHTML = `<option value="">${filters.gov ? 'كل المناطق' : 'اختار المحافظة الأول'}</option>` +
+      areas.map((a) => `<option ${filters.area === a ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  };
+  fillAreas();
+  const bind = (elId, key) => { document.getElementById(elId).onchange = (e) => { filters[key] = e.target.value; if (key === 'gov') fillAreas(); load(); }; };
+  bind('fGov', 'gov'); bind('fArea', 'area'); bind('fRating', 'minRating'); bind('fContacts', 'minContacts'); bind('fSort', 'sort');
+  document.getElementById('fReset').onclick = () => {
+    Object.assign(filters, { gov: '', area: '', minRating: '', minContacts: '', sort: 'rating' });
+    viewSearch();
+  };
 
   const load = async () => {
     const q = document.getElementById('q').value;
-    const list = await api(`/api/craftsmen?craft=${encodeURIComponent(selectedCraft)}&q=${encodeURIComponent(q)}`);
+    const params = new URLSearchParams({ craft: selectedCraft, q, ...filters });
+    document.getElementById('fReset').hidden = !(filters.gov || filters.minRating || filters.minContacts || filters.sort !== 'rating');
+    const list = await api('/api/craftsmen?' + params);
     document.getElementById('results').innerHTML = list.length ? `
       <p class="muted">${list.length} صنايعي ${selectedCraft ? '— ' + esc(selectedCraft) : ''}</p>
       <div class="list">${list.map((c) => `
@@ -155,11 +197,11 @@ async function viewSearch() {
           <div class="avatar" ${c.photo ? `style="background-image:url('${esc(c.photo)}')"` : ''}>${c.photo ? '' : initial(c.name)}</div>
           <div>
             <h3>${esc(c.name)}</h3>
-            <span class="tag">${esc(c.craft)}</span> ${c.city ? `<span class="muted">📍 ${esc(c.city)}</span>` : ''}
-            <div>${stars(c.avg)} <span class="muted">(${c.count} تقييم)</span></div>
+            <span class="tag">${esc(c.craft)}</span> ${place(c) ? `<span class="muted">📍 ${esc(place(c))}</span>` : ''}
+            <div>${stars(c.avg)} <b>${c.avg || ''}</b> <span class="muted">(${c.count} تقييم) • 📞 ${c.contacts} اتصال</span></div>
           </div>
         </a>`).join('')}</div>`
-      : `<div class="empty card">لسه مفيش صنايعية مشتركين في الصنعة دي 🙁<br>لو إنت صنايعي <a href="#/register">سجّل دلوقتي</a></div>`;
+      : `<div class="empty card">مفيش صنايعية بالمواصفات دي 🙁<br>جرّب تغيّر الفلاتر، ولو إنت صنايعي <a href="#/register">سجّل دلوقتي</a></div>`;
   };
 
   document.getElementById('crafts').onclick = (e) => {
@@ -186,9 +228,9 @@ async function viewCraftsman(id) {
         <div>
           <h1>${esc(c.name)}</h1>
           <span class="tag">${ICONS[c.craft] || '🔧'} ${esc(c.craft)}</span>
-          ${c.city ? `<span class="muted"> 📍 ${esc(c.city)}</span>` : ''}
+          ${place(c) ? `<span class="muted"> 📍 ${esc(place(c))}</span>` : ''}
           ${c.experience ? `<span class="muted"> • خبرة ${esc(c.experience)} سنة</span>` : ''}
-          <div>${stars(c.avg)} <b>${c.avg || '-'}</b> <span class="muted">(${c.count} تقييم)</span></div>
+          <div>${stars(c.avg)} <b>${c.avg || '-'}</b> <span class="muted">(${c.count} تقييم) • 📞 <span id="cCount">${c.contacts}</span> اتصال</span></div>
         </div>
       </div>
       ${c.bio ? `<p class="section">${esc(c.bio)}</p>` : ''}
@@ -235,6 +277,8 @@ async function viewCraftsman(id) {
     </div>`;
 
   document.getElementById('showContact').onclick = () => {
+    api(`/api/craftsmen/${c.id}/contact`, { method: 'POST' })
+      .then((r) => { document.getElementById('cCount').textContent = r.contacts; }).catch(() => {});
     const wa = c.whatsapp || c.phone;
     document.getElementById('contactArea').innerHTML = `
       <h2>📞 بيانات التواصل</h2>
@@ -271,7 +315,8 @@ async function viewCraftsman(id) {
 async function viewProfile() {
   if (!me) { location.hash = '#/login'; return; }
   if (me.role !== 'craftsman') { location.hash = '#/'; return; }
-  const p = (await api('/api/me')).profile;
+  const [mine, m2] = await Promise.all([api('/api/me'), api('/api/meta')]);
+  const p = mine.profile; meta = m2;
   const s = p.socials || {};
   $app.innerHTML = `
     <div class="card">
@@ -287,8 +332,16 @@ async function viewProfile() {
             </select></div>
         </div>
         <div class="row">
-          <div><label>المنطقة / المدينة</label><input name="city" value="${esc(p.city)}" placeholder="مثلًا: مدينة نصر - القاهرة"></div>
+          <div><label>المحافظة</label>
+            <select name="governorate" required>
+              <option value="">— اختار المحافظة —</option>
+              ${meta.governorates.map((g) => `<option ${p.governorate === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+            </select></div>
+          <div><label>المنطقة / الحي</label><input name="city" value="${esc(p.city)}" placeholder="مثلًا: مدينة نصر"></div>
+        </div>
+        <div class="row">
           <div><label>سنين الخبرة</label><input name="experience" inputmode="numeric" value="${esc(p.experience)}"></div>
+          <div><label>عدد الناس اللي طلبت بياناتك</label><input value="📞 ${p.contacts} اتصال" disabled></div>
         </div>
         <label>رقم الواتساب</label><input name="whatsapp" inputmode="tel" value="${esc(p.whatsapp)}">
         <label>نبذة عنك وعن شغلك</label><textarea name="bio">${esc(p.bio)}</textarea>

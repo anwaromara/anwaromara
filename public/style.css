@@ -139,6 +139,17 @@ textarea { min-height: 90px; resize: vertical; }
 .toast.err { background: #b42318; }
 .error { color: #b42318; font-weight: 600; margin-top: 10px; }
 @media (max-width: 420px) {
-  .logo { font-size: 1.05rem; }
-  #nav a, #nav button { padding: 5px 8px; font-size: .85rem; }
+  .topbar { padding: 8px 10px; gap: 6px; }
+  .logo { font-size: 1rem; }
+  .logo-icon { width: 28px; height: 28px; }
+  #nav { flex-wrap: nowrap; gap: 2px; }
+  #nav a, #nav button { padding: 5px 7px; font-size: .8rem; white-space: nowrap; }
 }
+
+/* الفلاتر */
+.filters { padding: 14px; margin-bottom: 14px; }
+.filters-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.filters label { margin: 0 0 4px; font-size: .85rem; }
+.filters select { padding: 8px 10px; }
+.filters select:disabled { background: #f3f1ee; color: var(--muted); }
+#fReset { margin-top: 10px; }

@@ -17,11 +17,17 @@ const CRAFTS = [
   'عزل أسطح', 'تنجيد', 'نقل عفش', 'تنظيف', 'فني كاميرات مراقبة', 'فني سخانات', 'مبيدات ومكافحة حشرات',
 ];
 
+const GOVERNORATES = [
+  'القاهرة', 'الجيزة', 'الإسكندرية', 'القليوبية', 'الشرقية', 'الدقهلية', 'الغربية', 'المنوفية', 'البحيرة',
+  'كفر الشيخ', 'دمياط', 'بورسعيد', 'الإسماعيلية', 'السويس', 'الفيوم', 'بني سويف', 'المنيا', 'أسيوط',
+  'سوهاج', 'قنا', 'الأقصر', 'أسوان', 'البحر الأحمر', 'الوادي الجديد', 'مطروح', 'شمال سيناء', 'جنوب سيناء',
+];
+
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // ---------- قاعدة بيانات بسيطة في ملف JSON ----------
-let db = { users: [], sessions: {}, reviews: [] };
-if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+let db = { users: [], sessions: {}, reviews: [], contactSeen: {} };
+if (fs.existsSync(DB_FILE)) db = { contactSeen: {}, ...JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) };
 function save() {
   const tmp = DB_FILE + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
@@ -52,8 +58,8 @@ function publicUser(u) {
 function craftsmanCard(u) {
   const p = u.profile || {};
   return {
-    id: u.id, name: u.name, craft: p.craft, city: p.city, experience: p.experience,
-    photo: (p.works || [])[0]?.image || null, ...ratingOf(u.id),
+    id: u.id, name: u.name, craft: p.craft, governorate: p.governorate || '', city: p.city, experience: p.experience,
+    contacts: p.contacts || 0, createdAt: u.createdAt, photo: (p.works || [])[0]?.image || null, ...ratingOf(u.id),
   };
 }
 function craftsmanFull(u) {
@@ -63,7 +69,8 @@ function craftsmanFull(u) {
     .sort((a, b) => b.createdAt - a.createdAt)
     .map((r) => ({ ...r, authorName: db.users.find((x) => x.id === r.authorId)?.name || 'مستخدم' }));
   return {
-    id: u.id, name: u.name, phone: u.phone, craft: p.craft, city: p.city, bio: p.bio,
+    id: u.id, name: u.name, phone: u.phone, craft: p.craft, governorate: p.governorate || '', city: p.city, bio: p.bio,
+    contacts: p.contacts || 0,
     experience: p.experience, whatsapp: p.whatsapp, socials: p.socials || {}, works: p.works || [],
     ...ratingOf(u.id), reviews,
   };
@@ -154,16 +161,62 @@ async function api(req, res, url) {
       .forEach((u) => { counts[u.profile.craft] = (counts[u.profile.craft] || 0) + 1; });
     return send(res, 200, CRAFTS.map((name) => ({ name, count: counts[name] || 0 })));
   }
+  if (p === '/api/meta' && M === 'GET') {
+    // المحافظات والمناطق اللي فيها صنايعية فعلًا (عشان الفلاتر)
+    const govCounts = {}; const areas = {};
+    db.users.filter((u) => u.role === 'craftsman' && u.profile?.governorate).forEach((u) => {
+      const g = u.profile.governorate; govCounts[g] = (govCounts[g] || 0) + 1;
+      const a = (u.profile.city || '').trim();
+      if (a) (areas[g] ||= new Set()).add(a);
+    });
+    return send(res, 200, {
+      governorates: GOVERNORATES,
+      activeGovernorates: GOVERNORATES.filter((g) => govCounts[g]).map((g) => ({ name: g, count: govCounts[g] })),
+      areas: Object.fromEntries(Object.entries(areas).map(([g, s]) => [g, [...s].sort((a, b) => a.localeCompare(b, 'ar'))])),
+    });
+  }
   if (p === '/api/craftsmen' && M === 'GET') {
-    const craft = url.searchParams.get('craft') || '';
-    const q = (url.searchParams.get('q') || '').trim();
+    const sp = url.searchParams;
+    const craft = sp.get('craft') || '';
+    const q = (sp.get('q') || '').trim();
+    const gov = sp.get('gov') || '';
+    const area = (sp.get('area') || '').trim();
+    const minRating = Number(sp.get('minRating')) || 0;
+    const minContacts = Number(sp.get('minContacts')) || 0;
+    const sorters = {
+      rating: (a, b) => b.avg - a.avg || b.count - a.count,
+      contacts: (a, b) => b.contacts - a.contacts || b.avg - a.avg,
+      reviews: (a, b) => b.count - a.count || b.avg - a.avg,
+      newest: (a, b) => b.createdAt - a.createdAt,
+    };
     const list = db.users
       .filter((u) => u.role === 'craftsman' && u.profile?.craft)
       .filter((u) => !craft || u.profile.craft === craft)
-      .filter((u) => !q || [u.name, u.profile.city, u.profile.craft, u.profile.bio].join(' ').includes(q))
+      .filter((u) => !gov || u.profile.governorate === gov)
+      .filter((u) => !area || (u.profile.city || '').trim() === area)
+      .filter((u) => !q || [u.name, u.profile.governorate, u.profile.city, u.profile.craft, u.profile.bio].join(' ').includes(q))
       .map(craftsmanCard)
-      .sort((a, b) => b.avg - a.avg || b.count - a.count);
+      .filter((c) => c.avg >= minRating && c.contacts >= minContacts)
+      .sort(sorters[sp.get('sort')] || sorters.rating);
     return send(res, 200, list);
+  }
+  if ((m = p.match(/^\/api\/craftsmen\/([a-f0-9]+)\/contact$/)) && M === 'POST') {
+    // بيتحسب اتصال واحد لكل زائر لكل صنايعي في اليوم، والصنايعي مش بيتحسب لنفسه
+    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman');
+    if (!u) throw fail(404, 'الصنايعي مش موجود');
+    if (me?.id !== u.id) {
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      const day = new Date().toISOString().slice(0, 10);
+      const key = `${u.id}|${me ? 'u:' + me.id : 'ip:' + ip}|${day}`;
+      if (!db.contactSeen[key]) {
+        db.contactSeen[key] = 1;
+        u.profile.contacts = (u.profile.contacts || 0) + 1;
+        // تنظيف مفاتيح الأيام القديمة
+        for (const k of Object.keys(db.contactSeen)) if (!k.endsWith('|' + day)) delete db.contactSeen[k];
+        save();
+      }
+    }
+    return send(res, 200, { contacts: u.profile.contacts || 0 });
   }
   if ((m = p.match(/^\/api\/craftsmen\/([a-f0-9]+)$/)) && M === 'GET') {
     const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman');
@@ -194,10 +247,11 @@ async function api(req, res, url) {
   if (p === '/api/profile' && M === 'PUT') {
     const b = await readBody(req);
     if (!CRAFTS.includes(b.craft)) throw fail(400, 'اختار المهنة من القايمة');
+    if (!GOVERNORATES.includes(b.governorate)) throw fail(400, 'اختار المحافظة من القايمة');
     const s = b.socials || {};
     const link = (v) => { v = str(v, 300); return v && !/^https?:\/\//i.test(v) ? 'https://' + v : v; };
     Object.assign(me.profile, {
-      craft: b.craft, city: str(b.city, 100), bio: str(b.bio, 1500), experience: str(b.experience, 20),
+      craft: b.craft, governorate: b.governorate, city: str(b.city, 100), bio: str(b.bio, 1500), experience: str(b.experience, 20),
       whatsapp: normPhone(b.whatsapp) || me.phone,
       socials: { facebook: link(s.facebook), instagram: link(s.instagram), tiktok: link(s.tiktok), youtube: link(s.youtube) },
     });
