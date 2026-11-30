@@ -47,30 +47,37 @@ const normPhone = (p) => String(p || '')
   .replace(/[^\d+]/g, '');
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
 
+// الأدمن بيتحدد من إعدادات السيرفر: ADMIN_PHONES=01xxxxxxxxx,01yyyyyyyyy
+const ADMIN_PHONES = new Set(String(process.env.ADMIN_PHONES || '').split(',').map(normPhone).filter(Boolean));
+const isAdmin = (u) => !!u && ADMIN_PHONES.has(u.phone);
+const isBlocked = (uid) => !!db.users.find((x) => x.id === uid)?.blocked;
+// تقييمات المستخدمين المحظورين مبتتحسبش
+const visibleReviews = () => db.reviews.filter((r) => !isBlocked(r.authorId));
+
 function ratingOf(userId) {
-  const rs = db.reviews.filter((r) => r.craftsmanId === userId);
+  const rs = visibleReviews().filter((r) => r.craftsmanId === userId);
   const avg = rs.length ? rs.reduce((s, r) => s + r.stars, 0) / rs.length : 0;
   return { avg: Math.round(avg * 10) / 10, count: rs.length };
 }
 function publicUser(u) {
-  return { id: u.id, name: u.name, role: u.role, phone: u.phone };
+  return { id: u.id, name: u.name, role: u.role, phone: u.phone, isAdmin: isAdmin(u) || undefined };
 }
 function craftsmanCard(u) {
   const p = u.profile || {};
   return {
     id: u.id, name: u.name, craft: p.craft, governorate: p.governorate || '', city: p.city, experience: p.experience,
-    contacts: p.contacts || 0, createdAt: u.createdAt, photo: (p.works || [])[0]?.image || null, ...ratingOf(u.id),
+    contacts: p.contacts || 0, verified: !!u.verified, createdAt: u.createdAt, photo: (p.works || [])[0]?.image || null, ...ratingOf(u.id),
   };
 }
 function craftsmanFull(u) {
   const p = u.profile || {};
-  const reviews = db.reviews
+  const reviews = visibleReviews()
     .filter((r) => r.craftsmanId === u.id)
     .sort((a, b) => b.createdAt - a.createdAt)
     .map((r) => ({ ...r, authorName: db.users.find((x) => x.id === r.authorId)?.name || 'مستخدم' }));
   return {
     id: u.id, name: u.name, phone: u.phone, craft: p.craft, governorate: p.governorate || '', city: p.city, bio: p.bio,
-    contacts: p.contacts || 0,
+    contacts: p.contacts || 0, verified: !!u.verified, blocked: !!u.blocked,
     experience: p.experience, whatsapp: p.whatsapp, socials: p.socials || {}, works: p.works || [],
     ...ratingOf(u.id), reviews,
   };
@@ -103,7 +110,8 @@ function getCookie(req, name) {
 function currentUser(req) {
   const token = getCookie(req, 'sid');
   const uid = token && db.sessions[token];
-  return uid ? db.users.find((u) => u.id === uid) : null;
+  const u = uid ? db.users.find((x) => x.id === uid) : null;
+  return u && !u.blocked ? u : null;
 }
 const isHttps = (req) => req.headers['x-forwarded-proto'] === 'https';
 function startSession(req, user) {
@@ -145,6 +153,7 @@ async function api(req, res, url) {
     const b = await readBody(req);
     const user = db.users.find((u) => u.phone === normPhone(b.phone));
     if (!user || !checkPassword(String(b.password || ''), user)) throw fail(401, 'رقم الموبايل أو كلمة السر غلط');
+    if (user.blocked) throw fail(403, 'الحساب ده موقوف. تواصل مع إدارة البرنامج');
     return send(res, 200, publicUser(user), startSession(req, user));
   }
   if (p === '/api/logout' && M === 'POST') {
@@ -157,7 +166,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/crafts' && M === 'GET') {
     const counts = {};
-    db.users.filter((u) => u.role === 'craftsman' && u.profile?.craft)
+    db.users.filter((u) => u.role === 'craftsman' && u.profile?.craft && !u.blocked)
       .forEach((u) => { counts[u.profile.craft] = (counts[u.profile.craft] || 0) + 1; });
     return send(res, 200, CRAFTS.map((name) => ({ name, count: counts[name] || 0 })));
   }
@@ -190,7 +199,7 @@ async function api(req, res, url) {
       newest: (a, b) => b.createdAt - a.createdAt,
     };
     const list = db.users
-      .filter((u) => u.role === 'craftsman' && u.profile?.craft)
+      .filter((u) => u.role === 'craftsman' && u.profile?.craft && !u.blocked)
       .filter((u) => !craft || u.profile.craft === craft)
       .filter((u) => !gov || u.profile.governorate === gov)
       .filter((u) => !area || (u.profile.city || '').trim() === area)
@@ -202,7 +211,7 @@ async function api(req, res, url) {
   }
   if ((m = p.match(/^\/api\/craftsmen\/([a-f0-9]+)\/contact$/)) && M === 'POST') {
     // بيتحسب اتصال واحد لكل زائر لكل صنايعي في اليوم، والصنايعي مش بيتحسب لنفسه
-    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman');
+    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman' && (!x.blocked || isAdmin(me)));
     if (!u) throw fail(404, 'الصنايعي مش موجود');
     if (me?.id !== u.id) {
       const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
@@ -219,13 +228,13 @@ async function api(req, res, url) {
     return send(res, 200, { contacts: u.profile.contacts || 0 });
   }
   if ((m = p.match(/^\/api\/craftsmen\/([a-f0-9]+)$/)) && M === 'GET') {
-    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman');
+    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman' && (!x.blocked || isAdmin(me)));
     if (!u) throw fail(404, 'الصنايعي مش موجود');
     return send(res, 200, craftsmanFull(u));
   }
   if ((m = p.match(/^\/api\/craftsmen\/([a-f0-9]+)\/reviews$/)) && M === 'POST') {
     if (!me) throw fail(401, 'سجل دخول الأول عشان تقيّم');
-    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman');
+    const u = db.users.find((x) => x.id === m[1] && x.role === 'craftsman' && (!x.blocked || isAdmin(me)));
     if (!u) throw fail(404, 'الصنايعي مش موجود');
     if (u.id === me.id) throw fail(400, 'مينفعش تقيّم نفسك');
     const b = await readBody(req);
@@ -237,6 +246,12 @@ async function api(req, res, url) {
     else db.reviews.push({ id: id(), craftsmanId: u.id, authorId: me.id, stars, comment, createdAt: Date.now() });
     save();
     return send(res, 200, craftsmanFull(u));
+  }
+
+  // ---- مسارات الأدمن ----
+  if (p.startsWith('/api/admin/')) {
+    if (!isAdmin(me)) throw fail(403, 'الصفحة دي للأدمن بس');
+    return adminApi(req, res, p, M, url, me);
   }
 
   // ---- مسارات الصنايعي فقط ----
@@ -274,6 +289,126 @@ async function api(req, res, url) {
     if (w.image) fs.rm(path.join(UPLOAD_DIR, path.basename(w.image)), () => {});
     save();
     return send(res, 200, craftsmanFull(me));
+  }
+  throw fail(404, 'مش موجود');
+}
+
+// ---------- لوحة تحكم الأدمن ----------
+function deleteWorkImage(w) {
+  if (w?.image) fs.rm(path.join(UPLOAD_DIR, path.basename(w.image)), () => {});
+}
+function adminUserRow(u) {
+  const p = u.profile || {};
+  return {
+    id: u.id, name: u.name, phone: u.phone, role: u.role, createdAt: u.createdAt,
+    blocked: !!u.blocked, verified: !!u.verified, isAdmin: isAdmin(u),
+    craft: p.craft || '', governorate: p.governorate || '', city: p.city || '',
+    works: (p.works || []).length, contacts: p.contacts || 0,
+    reviewsWritten: db.reviews.filter((r) => r.authorId === u.id).length,
+    ...(u.role === 'craftsman' ? ratingOf(u.id) : {}),
+  };
+}
+async function adminApi(req, res, p, M, url, me) {
+  let m;
+  const findUser = (id) => {
+    const u = db.users.find((x) => x.id === id);
+    if (!u) throw fail(404, 'المستخدم مش موجود');
+    return u;
+  };
+  const guard = (u) => { if (u.id === me.id || isAdmin(u)) throw fail(400, 'مينفعش تعمل كده على حساب أدمن'); };
+
+  if (p === '/api/admin/stats' && M === 'GET') {
+    const week = Date.now() - 7 * 864e5;
+    const crafts = db.users.filter((u) => u.role === 'craftsman');
+    const byKey = (key) => Object.entries(crafts.reduce((acc, u) => {
+      const k = u.profile?.[key]; if (k) acc[k] = (acc[k] || 0) + 1; return acc;
+    }, {})).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+    return send(res, 200, {
+      users: db.users.length,
+      craftsmen: crafts.length,
+      craftsmenIncomplete: crafts.filter((u) => !u.profile?.craft || !u.profile?.governorate).length,
+      customers: db.users.filter((u) => u.role === 'customer').length,
+      blocked: db.users.filter((u) => u.blocked).length,
+      newThisWeek: db.users.filter((u) => u.createdAt >= week).length,
+      reviews: db.reviews.length,
+      reviewsThisWeek: db.reviews.filter((r) => r.createdAt >= week).length,
+      contacts: crafts.reduce((s2, u) => s2 + (u.profile?.contacts || 0), 0),
+      byCraft: byKey('craft'), byGovernorate: byKey('governorate'),
+    });
+  }
+  if (p === '/api/admin/users' && M === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim();
+    const filter = url.searchParams.get('filter') || '';
+    const list = db.users
+      .filter((u) => !q || [u.name, u.phone, u.profile?.craft, u.profile?.governorate, u.profile?.city].join(' ').includes(q))
+      .filter((u) => ({
+        craftsman: u.role === 'craftsman', customer: u.role === 'customer', blocked: u.blocked,
+        unverified: u.role === 'craftsman' && !u.verified, verified: u.verified,
+      }[filter] ?? true))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(adminUserRow);
+    return send(res, 200, list);
+  }
+  if ((m = p.match(/^\/api\/admin\/users\/([a-f0-9]+)$/)) && M === 'PATCH') {
+    const u = findUser(m[1]); const b = await readBody(req);
+    if ('blocked' in b) {
+      guard(u); u.blocked = !!b.blocked;
+      if (u.blocked) for (const [t, uid] of Object.entries(db.sessions)) if (uid === u.id) delete db.sessions[t];
+    }
+    if ('verified' in b) {
+      if (u.role !== 'craftsman') throw fail(400, 'التوثيق للصنايعية بس');
+      u.verified = !!b.verified;
+    }
+    save();
+    return send(res, 200, adminUserRow(u));
+  }
+  if ((m = p.match(/^\/api\/admin\/users\/([a-f0-9]+)\/password$/)) && M === 'POST') {
+    const u = findUser(m[1]); guard(u);
+    const b = await readBody(req); const pw = String(b.password || '');
+    if (pw.length < 6) throw fail(400, 'كلمة السر لازم تكون 6 حروف على الأقل');
+    Object.assign(u, hashPassword(pw));
+    for (const [t, uid] of Object.entries(db.sessions)) if (uid === u.id) delete db.sessions[t];
+    save();
+    return send(res, 200, { ok: true });
+  }
+  if ((m = p.match(/^\/api\/admin\/users\/([a-f0-9]+)$/)) && M === 'DELETE') {
+    const u = findUser(m[1]); guard(u);
+    (u.profile?.works || []).forEach(deleteWorkImage);
+    db.reviews = db.reviews.filter((r) => r.authorId !== u.id && r.craftsmanId !== u.id);
+    for (const [t, uid] of Object.entries(db.sessions)) if (uid === u.id) delete db.sessions[t];
+    db.users = db.users.filter((x) => x.id !== u.id);
+    save();
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/reviews' && M === 'GET') {
+    const maxStars = Number(url.searchParams.get('maxStars')) || 5;
+    const name = (id) => db.users.find((x) => x.id === id)?.name || 'محذوف';
+    const list = db.reviews
+      .filter((r) => r.stars <= maxStars)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 300)
+      .map((r) => ({ ...r, authorName: name(r.authorId), craftsmanName: name(r.craftsmanId), authorBlocked: isBlocked(r.authorId) }));
+    return send(res, 200, list);
+  }
+  if ((m = p.match(/^\/api\/admin\/reviews\/([a-f0-9]+)$/)) && M === 'DELETE') {
+    if (!db.reviews.some((r) => r.id === m[1])) throw fail(404, 'التقييم مش موجود');
+    db.reviews = db.reviews.filter((r) => r.id !== m[1]); save();
+    return send(res, 200, { ok: true });
+  }
+  if ((m = p.match(/^\/api\/admin\/works\/([a-f0-9]+)\/([a-f0-9]+)$/)) && M === 'DELETE') {
+    const u = findUser(m[1]); const works = u.profile?.works || [];
+    const w = works.find((x) => x.id === m[2]);
+    if (!w) throw fail(404, 'الشغلانة مش موجودة');
+    u.profile.works = works.filter((x) => x.id !== w.id); deleteWorkImage(w); save();
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/backup' && M === 'GET') {
+    const day = new Date().toISOString().slice(0, 10);
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="sanay3y-backup-${day}.json"`,
+    });
+    return res.end(JSON.stringify({ ...db, sessions: {} }, null, 2));
   }
   throw fail(404, 'مش موجود');
 }
