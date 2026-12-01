@@ -175,3 +175,29 @@ details p { margin: 8px 0 0; color: var(--muted); }
 }
 .tip button { border: 0; background: none; cursor: pointer; font-size: 1rem; color: var(--muted); }
 @media (max-width: 480px) { #nav .nav-search { display: none; } }
+
+/* الأدمن */
+.verified { display: inline-block; vertical-align: middle; font-size: .72rem; font-weight: 700; color: #fff; background: var(--ok); padding: 0 8px; border-radius: 999px; margin-inline-start: 6px; }
+.pill { display: inline-block; font-size: .72rem; font-weight: 700; padding: 0 8px; border-radius: 999px; background: #e7f5ff; color: #1864ab; margin-inline-start: 6px; }
+.pill.red { background: #fde2e1; color: #b42318; }
+.warn { color: #b42318; font-weight: 600; }
+.admin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #e7f5ff; border: 1px solid #a5d8ff; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+.admin-bar b { margin-inline-end: auto; }
+.stats { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+.stat .n { font-size: 1.8rem; font-weight: 800; color: var(--brand-dark); line-height: 1.2; }
+.small-t { font-size: .8rem; }
+.bar-row { display: grid; grid-template-columns: minmax(80px, 34%) 1fr auto; gap: 8px; align-items: center; margin: 6px 0; font-size: .9rem; }
+.bar { background: #f1ede8; border-radius: 99px; height: 10px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+.admin-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+.admin-row .who { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.admin-row .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-row.is-blocked { background: #fff8f8; border-color: #f5c2c0; }
+
+/* الفوتر */
+.site-footer {
+  max-width: 960px; margin: 24px auto 0; padding: 18px 16px 28px; text-align: center;
+  border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem;
+}
+.site-footer b { color: var(--text); }

@@ -24,6 +24,8 @@ const stars = (n) => {
   const full = Math.round(n);
   return `<span class="stars" aria-label="${n} من 5">${'★'.repeat(full)}<span class="off">${'★'.repeat(5 - full)}</span></span>`;
 };
+const badge = (c) => (c.verified ? ' <span class="verified" title="الإدارة راجعت بيانات الصنايعي ده">✔ موثّق</span>' : '');
+const fmtDate = (t) => new Date(t).toLocaleDateString('ar-EG');
 const initial = (name) => esc((name || '؟').trim().charAt(0));
 const waLink = (num) => `https://wa.me/${num.replace(/^0/, '20').replace(/^\+/, '')}`;
 
@@ -68,6 +70,7 @@ function renderNav() {
   let html = link('#/', 'دوّر على صنايعي', 'nav-search') + link('#/help', '❓ الشرح');
   if (me) {
     if (me.role === 'craftsman') html += link('#/profile', 'ملفي');
+    if (me.isAdmin) html += link('#/admin', '🛡️ الأدمن');
     html += `<button id="logout">خروج</button>`;
   } else {
     html += link('#/login', 'دخول') + link('#/register', 'حساب جديد');
@@ -203,7 +206,7 @@ async function viewSearch() {
         <a class="person" href="#/c/${c.id}">
           <div class="avatar" ${c.photo ? `style="background-image:url('${esc(c.photo)}')"` : ''}>${c.photo ? '' : initial(c.name)}</div>
           <div>
-            <h3>${esc(c.name)}</h3>
+            <h3>${esc(c.name)}${badge(c)}</h3>
             <span class="tag">${esc(c.craft)}</span> ${place(c) ? `<span class="muted">📍 ${esc(place(c))}</span>` : ''}
             <div>${stars(c.avg)} <b>${c.avg || ''}</b> <span class="muted">(${c.count} تقييم) • 📞 ${c.contacts} اتصال</span></div>
           </div>
@@ -229,11 +232,16 @@ async function viewCraftsman(id) {
   const myReview = me && c.reviews.find((r) => r.authorId === me.id);
   $app.innerHTML = `
     <p><a href="#/">→ رجوع للقايمة</a></p>
+    ${me?.isAdmin ? `<div class="admin-bar">
+      <b>🛡️ أدوات الأدمن</b>${c.blocked ? ' <span class="pill red">موقوف — مش ظاهر للناس</span>' : ''}
+      <button class="btn small ghost" data-act="verify">${c.verified ? 'إلغاء التوثيق' : '✔ توثيق'}</button>
+      <button class="btn small ${c.blocked ? '' : 'danger'}" data-act="block">${c.blocked ? 'تفعيل الحساب' : '⛔ إيقاف الحساب'}</button>
+    </div>` : ''}
     <div class="card">
       <div class="profile-head">
         <div class="avatar big">${initial(c.name)}</div>
         <div>
-          <h1>${esc(c.name)}</h1>
+          <h1>${esc(c.name)}${badge(c)}</h1>
           <span class="tag">${ICONS[c.craft] || '🔧'} ${esc(c.craft)}</span>
           ${place(c) ? `<span class="muted"> 📍 ${esc(place(c))}</span>` : ''}
           ${c.experience ? `<span class="muted"> • خبرة ${esc(c.experience)} سنة</span>` : ''}
@@ -256,6 +264,7 @@ async function viewCraftsman(id) {
           <div class="body"><h4>${esc(w.title)}</h4>
             ${w.description ? `<div class="muted">${esc(w.description)}</div>` : ''}
             ${safeUrl(w.link) ? `<a href="${safeUrl(w.link)}" target="_blank" rel="noopener">شوف الشغل على السوشيال ↗</a>` : ''}
+            ${me?.isAdmin ? `<div><button class="btn danger small" data-del-work="${w.id}">🗑️ حذف (أدمن)</button></div>` : ''}
           </div>
         </div>`).join('')}</div>
     </div>` : ''}
@@ -279,6 +288,7 @@ async function viewCraftsman(id) {
             <b>${esc(r.authorName)}</b> ${stars(r.stars)}
             <span class="muted"> • ${new Date(r.createdAt).toLocaleDateString('ar-EG')}</span>
             ${r.comment ? `<div>${esc(r.comment)}</div>` : ''}
+            ${me?.isAdmin ? `<button class="btn danger small" data-del-review="${r.id}">🗑️ حذف التقييم</button>` : ''}
           </div>`).join('') : '<p class="muted">لسه مفيش تقييمات، كن أول واحد يقيّم</p>'}
       </div>
     </div>`;
@@ -304,6 +314,26 @@ async function viewCraftsman(id) {
     document.getElementById('copy').onclick = () =>
       navigator.clipboard.writeText(SUPPORT_NUMBER).then(() => toast('تم نسخ الرقم، شكرًا لدعمك ❤️'));
   };
+
+  if (me?.isAdmin) {
+    $app.onclick = async (e) => {
+      const t = e.target.closest('button'); if (!t) return;
+      try {
+        if (t.dataset.act === 'verify') await api('/api/admin/users/' + c.id, { method: 'PATCH', body: { verified: !c.verified } });
+        else if (t.dataset.act === 'block') {
+          if (!c.blocked && !confirm(`إيقاف حساب ${c.name}؟ مش هيقدر يدخل ومش هيظهر في البحث.`)) return;
+          await api('/api/admin/users/' + c.id, { method: 'PATCH', body: { blocked: !c.blocked } });
+        } else if (t.dataset.delWork) {
+          if (!confirm('حذف الشغلانة دي نهائيًا؟')) return;
+          await api(`/api/admin/works/${c.id}/${t.dataset.delWork}`, { method: 'DELETE' });
+        } else if (t.dataset.delReview) {
+          if (!confirm('حذف التقييم ده نهائيًا؟')) return;
+          await api('/api/admin/reviews/' + t.dataset.delReview, { method: 'DELETE' });
+        } else return;
+        toast('تم ✅'); viewCraftsman(c.id);
+      } catch (err) { toast(err.message, true); }
+    };
+  }
 
   const rf = document.getElementById('rf');
   if (rf) rf.onsubmit = async (e) => {
@@ -486,10 +516,146 @@ function viewHelp() {
     navigator.clipboard.writeText(SUPPORT_NUMBER).then(() => toast('تم نسخ الرقم، شكرًا لدعمك ❤️'));
 }
 
+// ---------- لوحة تحكم الأدمن ----------
+let adminTab = 'stats';
+const adminState = { q: '', filter: '', maxStars: '5' };
+
+async function viewAdmin() {
+  if (!me?.isAdmin) { location.hash = '#/'; return; }
+  $app.onclick = null;
+  $app.innerHTML = `
+    <div class="hero">
+      <h1>🛡️ لوحة تحكم الأدمن</h1>
+      <div class="help-tabs" role="tablist">
+        ${[['stats', '📊', 'الإحصائيات'], ['users', '👥', 'المستخدمين'], ['reviews', '⭐', 'التقييمات']].map(([k, i, t]) =>
+          `<button class="craft ${adminTab === k ? 'active' : ''}" data-tab="${k}" role="tab"><span class="ico">${i}</span>${t}</button>`).join('')}
+      </div>
+    </div>
+    <div id="adminBody"></div>`;
+  $app.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { adminTab = b.dataset.tab; viewAdmin(); }; });
+  const body = document.getElementById('adminBody');
+  if (adminTab === 'stats') return adminStats(body);
+  if (adminTab === 'users') return adminUsers(body);
+  return adminReviews(body);
+}
+
+async function adminStats(body) {
+  const s = await api('/api/admin/stats');
+  const tile = (n, t, sub = '') => `<div class="stat"><div class="n">${n}</div><div>${t}</div>${sub ? `<div class="muted small-t">${sub}</div>` : ''}</div>`;
+  const bars = (rows) => {
+    if (!rows.length) return '<p class="muted">لسه مفيش بيانات</p>';
+    const max = rows[0].count;
+    return rows.map((r) => `<div class="bar-row"><span>${esc(r.name)}</span><div class="bar"><i style="width:${(r.count / max) * 100}%"></i></div><b>${r.count}</b></div>`).join('');
+  };
+  body.innerHTML = `
+    <div class="stats">
+      ${tile(s.users, 'مستخدم', `${s.newThisWeek} جديد الأسبوع ده`)}
+      ${tile(s.craftsmen, 'صنايعي', s.craftsmenIncomplete ? `${s.craftsmenIncomplete} لسه مكمّلوش بياناتهم` : '')}
+      ${tile(s.customers, 'بيدوّر على صنايعي')}
+      ${tile(s.reviews, 'تقييم', `${s.reviewsThisWeek} الأسبوع ده`)}
+      ${tile(s.contacts, 'طلب تواصل')}
+      ${tile(s.blocked, 'حساب موقوف')}
+    </div>
+    <div class="row section">
+      <div class="card"><h3>🧰 الصنايعية حسب المهنة</h3>${bars(s.byCraft)}</div>
+      <div class="card"><h3>📍 الصنايعية حسب المحافظة</h3>${bars(s.byGovernorate)}</div>
+    </div>
+    <div class="card section">
+      <h3>💾 نسخة احتياطية</h3>
+      <p class="muted">بتنزّل ملف فيه كل الحسابات والتقييمات (من غير الصور). احتفظ بيه في مكان آمن لأن فيه أرقام موبايلات الناس.</p>
+      <a class="btn" href="/api/admin/backup" download>⬇️ نزّل نسخة احتياطية</a>
+    </div>`;
+}
+
+async function adminUsers(body) {
+  body.innerHTML = `
+    <div class="filters card">
+      <div class="filters-grid">
+        <div><label for="aq">بحث</label><input id="aq" value="${esc(adminState.q)}" placeholder="اسم، موبايل، مهنة، منطقة..."></div>
+        <div><label for="af">عرض</label><select id="af">
+          ${[['', 'الكل'], ['craftsman', 'الصنايعية'], ['customer', 'اللي بيدوّروا'], ['unverified', 'صنايعية مش موثّقين'], ['verified', 'الموثّقين'], ['blocked', 'الموقوفين']]
+            .map(([v, t]) => `<option value="${v}" ${adminState.filter === v ? 'selected' : ''}>${t}</option>`).join('')}
+        </select></div>
+      </div>
+    </div>
+    <div id="ulist"></div>`;
+  const load = async () => {
+    const list = await api(`/api/admin/users?q=${encodeURIComponent(adminState.q)}&filter=${adminState.filter}`);
+    document.getElementById('ulist').innerHTML = `<p class="muted">${list.length} مستخدم</p>` + (list.map((u) => `
+      <div class="admin-row ${u.blocked ? 'is-blocked' : ''}">
+        <div class="who">
+          <b>${esc(u.name)}</b>${badge(u)}
+          ${u.isAdmin ? '<span class="pill">أدمن</span>' : ''}${u.blocked ? '<span class="pill red">موقوف</span>' : ''}
+          <div class="muted"><span dir="ltr">${esc(u.phone)}</span> • ${u.role === 'craftsman' ? '🛠️ صنايعي' : '🏠 بيدوّر'} • اشترك ${fmtDate(u.createdAt)}</div>
+          ${u.role === 'craftsman' ? `<div class="muted">${u.craft ? esc(u.craft) : '<span class="warn">من غير مهنة</span>'} • ${esc([u.city, u.governorate].filter(Boolean).join(' - ') || 'من غير محافظة')}
+            • ${stars(u.avg)} ${u.avg || ''} (${u.count}) • 📞 ${u.contacts} • 🧱 ${u.works} شغلانة</div>`
+            : `<div class="muted">كتب ${u.reviewsWritten} تقييم</div>`}
+        </div>
+        ${u.isAdmin ? '' : `<div class="actions">
+          ${u.role === 'craftsman' ? `<a class="btn small ghost" href="#/c/${u.id}">الصفحة</a>
+            <button class="btn small ghost" data-verify="${u.id}" data-v="${u.verified ? 0 : 1}">${u.verified ? 'إلغاء التوثيق' : '✔ توثيق'}</button>` : ''}
+          <button class="btn small ${u.blocked ? '' : 'danger'}" data-block="${u.id}" data-v="${u.blocked ? 0 : 1}">${u.blocked ? 'تفعيل' : '⛔ إيقاف'}</button>
+          <button class="btn small ghost" data-pass="${u.id}">🔑 كلمة سر</button>
+          <button class="btn small danger" data-del="${u.id}" data-name="${esc(u.name)}">🗑️ حذف</button>
+        </div>`}
+      </div>`).join('') || '<div class="card empty">مفيش نتايج</div>');
+  };
+  let t; document.getElementById('aq').oninput = (e) => { adminState.q = e.target.value; clearTimeout(t); t = setTimeout(load, 250); };
+  document.getElementById('af').onchange = (e) => { adminState.filter = e.target.value; load(); };
+  document.getElementById('ulist').onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    try {
+      if (b.dataset.verify) await api('/api/admin/users/' + b.dataset.verify, { method: 'PATCH', body: { verified: b.dataset.v === '1' } });
+      else if (b.dataset.block) {
+        if (b.dataset.v === '1' && !confirm('إيقاف الحساب ده؟ مش هيقدر يدخل، ومش هيظهر في البحث، وتقييماته مش هتتحسب.')) return;
+        await api('/api/admin/users/' + b.dataset.block, { method: 'PATCH', body: { blocked: b.dataset.v === '1' } });
+      } else if (b.dataset.pass) {
+        const pw = prompt('اكتب كلمة السر الجديدة (6 حروف على الأقل) وابعتها لصاحب الحساب:');
+        if (!pw) return;
+        await api(`/api/admin/users/${b.dataset.pass}/password`, { method: 'POST', body: { password: pw } });
+      } else if (b.dataset.del) {
+        if (!confirm(`حذف حساب "${b.dataset.name}" نهائيًا؟ هيتمسح معاه أعماله وكل التقييمات اللي كتبها أو اتكتبت عنه. مينفعش يرجع.`)) return;
+        await api('/api/admin/users/' + b.dataset.del, { method: 'DELETE' });
+      } else return;
+      toast('تم ✅'); load();
+    } catch (err) { toast(err.message, true); }
+  };
+  load();
+}
+
+async function adminReviews(body) {
+  body.innerHTML = `
+    <div class="filters card"><div class="filters-grid">
+      <div><label for="ar">عرض</label><select id="ar">
+        ${[['5', 'كل التقييمات'], ['2', 'السلبية بس (نجمتين أو أقل)']].map(([v, t]) => `<option value="${v}" ${adminState.maxStars === v ? 'selected' : ''}>${t}</option>`).join('')}
+      </select></div>
+    </div></div>
+    <div id="rlist"></div>`;
+  const load = async () => {
+    const list = await api('/api/admin/reviews?maxStars=' + adminState.maxStars);
+    document.getElementById('rlist').innerHTML = `<p class="muted">${list.length} تقييم (آخر 300)</p>` + (list.map((r) => `
+      <div class="admin-row">
+        <div class="who">
+          <b>${esc(r.authorName)}</b>${r.authorBlocked ? ' <span class="pill red">موقوف</span>' : ''} ← <a href="#/c/${r.craftsmanId}">${esc(r.craftsmanName)}</a>
+          <div>${stars(r.stars)} <span class="muted">• ${fmtDate(r.createdAt)}</span></div>
+          ${r.comment ? `<div>${esc(r.comment)}</div>` : '<div class="muted">من غير تعليق</div>'}
+        </div>
+        <div class="actions"><button class="btn small danger" data-del="${r.id}">🗑️ حذف</button></div>
+      </div>`).join('') || '<div class="card empty">مفيش تقييمات</div>');
+  };
+  document.getElementById('ar').onchange = (e) => { adminState.maxStars = e.target.value; load(); };
+  document.getElementById('rlist').onclick = async (e) => {
+    const b = e.target.closest('[data-del]'); if (!b || !confirm('حذف التقييم ده نهائيًا؟')) return;
+    try { await api('/api/admin/reviews/' + b.dataset.del, { method: 'DELETE' }); toast('تم الحذف ✅'); load(); } catch (err) { toast(err.message, true); }
+  };
+  load();
+}
+
 // ---------- الموجّه ----------
 async function router() {
   const h = location.hash || '#/';
   renderNav();
+  $app.onclick = null;
   window.scrollTo(0, 0);
   try {
     if (!crafts.length) crafts = await api('/api/crafts');
@@ -497,6 +663,7 @@ async function router() {
     if (h === '#/login') return viewLogin();
     if (h === '#/register') return viewRegister();
     if (h === '#/help') return viewHelp();
+    if (h === '#/admin') return await viewAdmin();
     if (h === '#/profile') return await viewProfile();
     if ((m = h.match(/^#\/c\/([a-f0-9]+)$/))) return await viewCraftsman(m[1]);
     return await viewSearch();
