@@ -194,3 +194,10 @@ details p { margin: 8px 0 0; color: var(--muted); }
 .admin-row .who { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .admin-row .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .admin-row.is-blocked { background: #fff8f8; border-color: #f5c2c0; }
+
+/* الفوتر */
+.site-footer {
+  max-width: 960px; margin: 24px auto 0; padding: 18px 16px 28px; text-align: center;
+  border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem;
+}
+.site-footer b { color: var(--text); }
